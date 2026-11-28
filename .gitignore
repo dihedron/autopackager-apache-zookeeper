@@ -1,0 +1,8 @@
+*.deb
+*.rpm
+*.apk
+*.tar.gz
+*.tar.xz
+*.part
+pkgroot/
+bin/

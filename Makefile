@@ -1,65 +1,41 @@
-VERSION?=3.9.4
-DOWNLOAD_URL=https://dlcdn.apache.org/zookeeper/zookeeper-${VERSION}/apache-zookeeper-${VERSION}-bin.tar.gz
-
-apache-zookeeper-${VERSION}-bin.tar.gz:
-	@wget $(DOWNLOAD_URL)
-
-.phony: version
-version:
-	@echo "Latest Apache Zookeeper version is $(VERSION)"
-
-.phony: setup-tools
-setup-tools:
-	@go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
-
-.phony: deb
-deb: apache-zookeeper-${VERSION}-bin.tar.gz
-ifeq ($(GITLAB_CI),)
-ifeq ($(shell which nfpm),)
-	@echo "Need to install nFPM first..."
-	@go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+# Package the upstream release with nFPM.
+# Override the release with: make VERSION=x.y.z
+ifndef VERSION
+VERSION := $(shell curl -fsSL https://downloads.apache.org/zookeeper/stable/ | grep -o 'apache-zookeeper-[0-9.]*-bin' | head -n 1 | grep -o '[0-9][0-9.]*[0-9]')
 endif
-endif
-	@rm -rf apache-zookeeper-${VERSION}-bin/
-	@tar xzvf apache-zookeeper-${VERSION}-bin.tar.gz 2>&1 > /dev/null
-	@mv apache-zookeeper-${VERSION}-bin/ apache-zookeeper-bin/
-	@echo -n "Create Apache Zookeeper $(VERSION) "
-	@VERSION=$(VERSION) nfpm package --packager deb --target .
-	@rm -rf apache-zookeeper-bin/
+FILE = apache-zookeeper-$(VERSION)-bin.tar.gz
+URL = https://archive.apache.org/dist/zookeeper/zookeeper-$(VERSION)/$(FILE)
+NFPM_VERSION = v2.49.0
+NFPM ?= bin/nfpm
+CURL = curl -fsSL
 
-.phony: rpm
-rpm: apache-zookeeper-${VERSION}-bin.tar.gz
-ifeq ($(GITLAB_CI),)
-ifeq ($(shell which nfpm),)
-	@echo "Need to install nFPM first..."
-	@go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
-endif
-endif
-	@rm -rf apache-zookeeper-${VERSION}-bin/
-	@tar xzvf apache-zookeeper-${VERSION}-bin.tar.gz 2>&1 > /dev/null
-	@mv apache-zookeeper-${VERSION}-bin/ apache-zookeeper-bin/
-	@echo -n "Create Apache Zookeeper $(VERSION) "
-	@VERSION=$(VERSION) nfpm package --packager rpm --target .
-	@rm -rf apache-zookeeper-bin/
+.PHONY: all latest download setup-tools packages clean deb rpm apk
+all: packages
 
-# TODO: run a cleanup task removing go/ only once:
-# see https://gist.github.com/APTy/9a9eb218f68bc0b4beb133b89c9def14
+latest:
+	@echo "$(VERSION)"
 
-.phony: apk
-apk: apache-zookeeper-${VERSION}-bin.tar.gz
-ifeq ($(GITLAB_CI),)
-ifeq ($(shell which nfpm),)
-	@echo "Need to install nFPM first..."
-	@go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
-endif
-endif
-	@rm -rf apache-zookeeper-${VERSION}-bin/
-	@tar xzvf apache-zookeeper-${VERSION}-bin.tar.gz 2>&1 > /dev/null
-	@mv apache-zookeeper-${VERSION}-bin/ apache-zookeeper-bin/
-	@echo -n "Create Apache Zookeeper $(VERSION) "
-	@VERSION=$(VERSION) nfpm package --packager apk --target .
-	@rm -rf apache-zookeeper-bin/
+$(NFPM):
+	GOBIN=$(CURDIR)/bin go install github.com/goreleaser/nfpm/v2/cmd/nfpm@$(NFPM_VERSION)
 
-.phony: clean
+setup-tools: $(NFPM)
+
+# the file gets its final name only once verified
+$(FILE):
+	@test -n "$(VERSION)" || { echo "VERSION is empty" >&2; exit 1; }
+	$(CURL) -o $@.part "$(URL)"
+	echo "$$($(CURL) https://downloads.apache.org/zookeeper/zookeeper-$(VERSION)/$(FILE).sha512 | cut -d' ' -f1)  $@.part" | sha512sum -c -
+	mv $@.part $@
+
+download: $(FILE)
+
+deb rpm apk: $(FILE) $(NFPM)
+	rm -rf pkgroot && mkdir pkgroot
+	tar -xf $(FILE) -C pkgroot --strip-components=1
+	VERSION=$(VERSION) $(NFPM) package --packager $@ --target .
+	rm -rf pkgroot
+
+packages: deb rpm apk
+
 clean:
-	@rm -rf *.deb *.rpm *.apk *.tar.gz apache-zookeeper-bin/ apache-zookeeper-*-bin/
+	rm -rf *.deb *.rpm *.apk *.part *.minisig pkgroot apache-zookeeper-*-bin.tar.gz

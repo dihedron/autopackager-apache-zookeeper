@@ -1,4 +1,4 @@
-# fpm-apache-zookeeper
+# autopackager-apache-zookeeper
 
 A simple Makefile to create `.deb`, `.rpm` and `.apk` packages of the upstream Apache Zookeeper.
 
